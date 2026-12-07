@@ -14,10 +14,27 @@ The app reads `lists/casa/inbox` when open. Each entry is claimed once with a tr
 "latte, uova e pane" becomes 3 items. Without commas ("acqua pomodori patate", Siri often drops them) `splitSpoken` reads word by word, longest known item first (up to 3 words), skips articles ("il", "le", "poi"...), and keeps neighbouring unknown words together as one new item. A name that matches an existing item (case, accents and the last vowel ignored, so "pomodoro" = "Pomodori") ticks it as "da comprare". Anything else is added, ticked, to the category "Altro" (created if missing).
 Entries wait in the inbox until a device opens the app.
 
+## Look
+Dark theme copied from the Patagonia app (same `:root` colours, cards, chips, header gradient).
+Icons are line SVGs in one `IC` map (24x24, stroke 1.7, no emoji). Each category gets a colour from `PALETTE` (by `order`).
+
+## Moving items (drag and drop)
+Every item has a grip (6 dots) on the right. Hold it and drag:
+- onto another item: it goes there (same or other category);
+- onto a category header: open category = top of it, closed category = end of it;
+- onto the "Trascina qui gli articoli" box of an empty (new) category.
+Near the top/bottom edge the page scrolls by itself. `moveItem` writes the new `order` values (and moves the item node
+between categories) in one multi-path update, then shows an Annulla toast. While a drag runs, `render()` waits.
+Tip for a new category: "Comprimi tutte", open only the source category, then drag items onto the new one.
+
+## Folding
+The chevron-up button at the end of each category (next to +) closes it from the bottom, so you don't scroll back up.
+
 ## Version
 `APP_VER` in `index.html`, shown small next to the title. Bump it on every push (V1 -> V2 -> V3).
 
 ## Changelog
+- V2 (7 Dec 2026): dark Patagonia style + line icons; drag and drop items (reorder, move to another or a new category); fold button at the bottom of each category; undo toast at the top.
 - V1 (1 Nov 2026): version label next to the title; Siri inbox + spoken lists.
 - 1 Nov 2026: Siri inbox (`processInbox`).
 - 1 Nov 2026: Siri lists without commas (`splitSpoken`).
