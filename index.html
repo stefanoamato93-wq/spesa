@@ -188,6 +188,16 @@
     box-shadow: 0 10px 28px rgba(0,0,0,.55); background: var(--card2);
   }
 
+  /* category being dragged: every category shows as a closed bar */
+  .cat-head .cat-grip { margin-right: -4px; }
+  #list.cat-sorting .items, #list.cat-sorting .add-row { display: none; }
+  .category.cat-placeholder { opacity: .25; }
+  .category.cat-ghost {
+    position: fixed; z-index: 60; pointer-events: none; margin: 0;
+    box-shadow: 0 10px 28px rgba(0,0,0,.55);
+  }
+  .category.cat-ghost .items, .category.cat-ghost .add-row { display: none; }
+
   .add-row {
     display: flex; gap: 8px; align-items: center;
     padding: 9px 12px; border-top: 1px solid var(--line); background: rgba(255,255,255,.02);
@@ -344,7 +354,7 @@ const firebaseConfig = {
   measurementId: "G-R8MMWYWPP9"
 };
 const ROOM = "casa";
-const APP_VER = "V2";   // bump on every push (V3, V4...), shown next to the title
+const APP_VER = "V3";   // bump on every push (V3, V4...), shown next to the title
 document.getElementById("appVer").textContent = APP_VER;
 
 // ---- Line icons (same style as the Patagonia / Expense Tracker apps) ----
@@ -365,7 +375,9 @@ document.querySelectorAll("[data-ic]").forEach(el => el.insertAdjacentHTML("afte
 
 // Category colours, bright enough for the dark theme
 const PALETTE = ["#7fd1a4","#ef8a8a","#7cc7e8","#f2b36d","#b9a6f2","#5fd0c4","#f28ab8","#8fa6f2","#d6b48f","#6fd6e8"];
-const catColor = cat => PALETTE[Math.abs(Number(cat.order) || 0) % PALETTE.length];
+// Colour index is saved as `color` (so moving a category keeps its colour); old data falls back to order.
+const catColorIndex = cat => Math.abs(Number(cat.color ?? cat.order) || 0) % PALETTE.length;
+const catColor = cat => PALETTE[catColorIndex(cat)];
 
 // ---- Default data ----
 const DEFAULT = {
@@ -524,6 +536,7 @@ function fromRemote(r) {
       items[iid] = { name: String(it.name || ""), order: Number(it.order) || 0, need: !!it.need };
     });
     cats[cid] = { name: String(c.name || ""), order: Number(c.order) || 0, collapsed: !!c.collapsed, items };
+    if (c.color !== undefined && c.color !== null) cats[cid].color = Number(c.color) || 0;
   });
   return { cats };
 }
@@ -617,7 +630,8 @@ function moveItem(fromCid, iid, toCid, orderedIds) {
 }
 function addCat(name) {
   const cid = uid();
-  const data = { name, order: nextCatOrder(), collapsed: false, items: {} };
+  const order = nextCatOrder();
+  const data = { name, order, color: order % PALETTE.length, collapsed: false, items: {} };
   state.cats[cid] = data;
   saveLocal(); wField(`cats/${cid}`, data); render();
   return cid;
@@ -745,7 +759,12 @@ function renderList() {
     catDel.innerHTML = IC.trash;
     catDel.setAttribute("aria-label", "Elimina categoria " + cat.name);
     catDel.addEventListener("click", e => { e.stopPropagation(); deleteCat(cat.id); });
-    head.append(left, catDel);
+    const catGrip = document.createElement("button");
+    catGrip.className = "grip cat-grip";
+    catGrip.innerHTML = IC.grip;
+    catGrip.setAttribute("aria-label", "Sposta categoria " + cat.name);
+    catGrip.addEventListener("pointerdown", e => startCatDrag(e, catDiv, cat.id));
+    head.append(left, catDel, catGrip);
     catDiv.appendChild(head);
 
     const ul = document.createElement("ul");
@@ -919,6 +938,96 @@ function endDrag() {
   drag = null;
   if (!ids.length) { render(); return; }
   moveItem(d.cid, d.iid, toCid, ids);
+}
+
+// ---- Drag and drop categories (grip on the right of each category header) ----
+// While dragging, all categories show as closed bars so the whole list fits on screen.
+function startCatDrag(e, catDiv, cid) {
+  if (e.button && e.button !== 0) return;
+  e.preventDefault(); e.stopPropagation();
+  listEl.classList.add("cat-sorting");
+  catDiv.scrollIntoView({ block: "center" });
+  const r = catDiv.getBoundingClientRect();
+  const ghost = catDiv.cloneNode(true);
+  ghost.classList.add("cat-ghost");
+  ghost.style.setProperty("--pc", catDiv.style.getPropertyValue("--pc"));
+  Object.assign(ghost.style, { width: r.width + "px", left: r.left + "px", top: r.top + "px" });
+  document.body.appendChild(ghost);
+  catDiv.classList.add("cat-placeholder");
+  drag = { cat: true, el: catDiv, cid, ghost, dy: r.height / 2, x: e.clientX, y: r.top + r.height / 2, raf: 0 };
+  document.body.classList.add("dragging");
+  document.addEventListener("pointermove", onCatMove, { passive: false });
+  document.addEventListener("pointerup", endCatDrag);
+  document.addEventListener("pointercancel", endCatDrag);
+  drag.raf = requestAnimationFrame(catAutoScroll);
+}
+function onCatMove(e) {
+  if (!drag) return;
+  e.preventDefault();
+  drag.x = e.clientX; drag.y = e.clientY;
+  drag.ghost.style.top = (e.clientY - drag.dy) + "px";
+  placeCat(drag.y);
+}
+function placeCat(y) {
+  const others = [...listEl.querySelectorAll(".category")].filter(c => c !== drag.el);
+  let ref = null;
+  for (const c of others) {
+    const r = c.getBoundingClientRect();
+    if (y < r.top + r.height / 2) { ref = c; break; }
+  }
+  if (ref ? drag.el.nextElementSibling !== ref : listEl.lastElementChild !== drag.el) listEl.insertBefore(drag.el, ref);
+}
+function catAutoScroll() {
+  if (!drag) return;
+  const top = 110, bottom = 90, h = window.innerHeight;
+  let v = 0;
+  if (drag.y < top) v = -Math.min(18, (top - drag.y) / 4);
+  else if (drag.y > h - bottom) v = Math.min(18, (drag.y - (h - bottom)) / 4);
+  if (v) { window.scrollBy(0, v); placeCat(drag.y); }
+  drag.raf = requestAnimationFrame(catAutoScroll);
+}
+function endCatDrag() {
+  const d = drag; if (!d) return;
+  cancelAnimationFrame(d.raf);
+  document.removeEventListener("pointermove", onCatMove);
+  document.removeEventListener("pointerup", endCatDrag);
+  document.removeEventListener("pointercancel", endCatDrag);
+  d.ghost.remove();
+  d.el.classList.remove("cat-placeholder");
+  listEl.classList.remove("cat-sorting");
+  document.body.classList.remove("dragging");
+  const ids = [...listEl.querySelectorAll(".category")].map(c => c.dataset.cid);
+  drag = null;
+  moveCat(d.cid, ids);
+  const el = listEl.querySelector('.category[data-cid="' + d.cid + '"]');
+  if (el) el.scrollIntoView({ block: "center" });
+}
+// New category order in one write. Each category keeps its colour (saved once as `color`).
+function moveCat(cid, orderedIds) {
+  const before = catList().map(c => c.id);
+  if (before.join() === orderedIds.join()) { render(); return; }
+  const back = {};
+  const upd = {};
+  before.forEach(id => {
+    const c = state.cats[id];
+    back[id] = { order: c.order, color: c.color };
+    if (c.color === undefined) { c.color = catColorIndex(c); upd[`cats/${id}/color`] = c.color; }
+  });
+  orderedIds.forEach((id, n) => {
+    if (!state.cats[id]) return;
+    state.cats[id].order = n;
+    upd[`cats/${id}/order`] = n;
+  });
+  saveLocal(); wUpdate(upd); render();
+  showUndo('Categoria "' + state.cats[cid].name + '" spostata', () => {
+    const u = {};
+    Object.entries(back).forEach(([id, b]) => {
+      if (!state.cats[id]) return;
+      state.cats[id].order = b.order;
+      u[`cats/${id}/order`] = b.order;
+    });
+    saveLocal(); wUpdate(u); render();
+  });
 }
 
 // ---- Undo toast (top of the screen, stays visible on long lists) ----
